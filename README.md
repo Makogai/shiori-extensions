@@ -26,7 +26,9 @@ sdk/src/               the SDK: source base class, models, filters, settings, HT
                        OkHttp-style URLs, dates, i18n, crypto (import from "@sdk")
 sdk/themes/<theme>/    ports of keiyoushi's lib-multisrc themes: madara, mangathemesia, mmrcms
                        (import from "@sdk/themes/<theme>")
-sdk/test/              unit tests for the SDK and the Node harness
+sdk/media/             the media SDK (import from "@sdk/media") and media-prelude.js, the runtime
+                       the apps load before every media source
+sdk/test/              unit tests for the SDK, the prelude and the Node harness
 src/<lang>/<name>/     one extension
   extension.json       name, lang, versionCode, nsfw, upstream path and commit
   index.ts             the source class; `export default defineExtension([...])`
@@ -35,6 +37,8 @@ src/<lang>/<name>/     one extension
   icon.png             upstream's res/mipmap-xxxhdpi/ic_launcher.png (the theme's for multisrc ports)
   fixtures/            saved responses from the site
   tests.json           what the port should return for those fixtures
+  "kind": "media"      media (anime) sources use the same folders; see docs/ADDING-A-MEDIA-SOURCE.md
+test/compat/zangetsu/  unmodified Zangetsu provider scripts (MIT, (c) Spyou), run through the prelude
 scripts/               build, Node test harness, validation, scaffolding and debugging tools
 docs/                  ADDING-A-SOURCE.md (the guide) and ARCHITECTURE.md
 .github/               CI, the pull request template and issue forms
@@ -59,6 +63,8 @@ npm run debug -- <ext> popular 1 --save   # ...and keep the responses as fixture
 npm run test:ext <ext>                    # one extension's fixture tests, in Node
 npm test                                  # SDK tests and every extension's fixture tests
 npm run live -- <ext>                     # popular → details → chapters → pages on the real site
+npm run live -- <media> --probe           # media: search → detail → episode → streams, and what the player gets
+npm run test:compat                       # raw Zangetsu providers through the media prelude
 npm run check                             # typecheck, tests, validation: what CI runs
 npm run status                            # versions, upstream commits, tests per extension
 npm run upstream                          # which ports are behind keiyoushi
@@ -67,6 +73,8 @@ npm run upstream                          # which ports are behind keiyoushi
 **[docs/ADDING-A-SOURCE.md](docs/ADDING-A-SOURCE.md)** walks through porting a source (theme or
 standalone), writing a custom source in the standard layout, the Kotlin → SDK cheatsheet, settings, filters, multi-language extensions, fixtures,
 tests, updating a port from upstream and debugging a broken one.
+**[docs/ADDING-A-MEDIA-SOURCE.md](docs/ADDING-A-MEDIA-SOURCE.md)** covers media (anime) sources and
+**[docs/MEDIA-HOST.md](docs/MEDIA-HOST.md)** the bridge the apps implement for them.
 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** describes the SDK layers, the host contract, the
 build and publish pipeline, themes and the Node harness (with its known differences from the app).
 

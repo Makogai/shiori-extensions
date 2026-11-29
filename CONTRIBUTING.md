@@ -45,6 +45,9 @@ reformatting of ports.
   `SOURCES.md`. Do not remove upstream copyright notices or the [NOTICE](NOTICE) file.
 - Upstream assets (icons, bundled scripts) are used as upstream ships them, under the same
   license. Do not add code, images or text from sources with an incompatible license.
+- Media ports of MIT-licensed Zangetsu providers credit the upstream file, version and author in
+  the first line of every file (`… Port of Spyou/zangetsu-providers providers/x.js v1.2.3 (MIT, (c) Spyou).`)
+  and in NOTICE. Code from the Zangetsu app (GPL-3.0) is never copied.
 
 ## Content rules
 
@@ -76,6 +79,8 @@ npm run check                                  # what CI runs
   [writing a custom source](docs/ADDING-A-SOURCE.md#writing-a-custom-source) in the standard
   layout, fixtures, tests and debugging.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the SDK, the host contract and the build.
+- Media (anime) sources: [docs/ADDING-A-MEDIA-SOURCE.md](docs/ADDING-A-MEDIA-SOURCE.md). Test them
+  with `npm run live -- <pkg> --save` and `media` cases; no Cloudflare or captcha bypassing.
 
 ## Pull request checklist
 

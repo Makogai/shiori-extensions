@@ -89,6 +89,7 @@ changing its `lang` or `versionId` changes the ID and orphans every library entr
    directory fixed so the output is byte-for-byte reproducible).
 3. Loads the bundle with a stub host to read each source's `describe()` (name, lang, baseUrl, id).
 4. Copies `icon.png` to `dist/icon/<pkg>.png`, hashes the script and writes `dist/index.json`.
+   Media sources go to `dist/media.json` instead (see [Media sources](#media-sources)).
 
 CI (`.github/workflows/publish.yml`) runs `npm run check` (typecheck, `npm test`, `npm run validate`)
 on every push and pull request, forks included, in a job with a read-only token and no secrets. A
@@ -123,6 +124,29 @@ one script either way: esbuild inlines the imports.
 
 `npm run new` generates the layout (`scripts/lib/template.mjs`); `npm run validate` checks the
 headers and warns when a standalone `index.ts` outgrows it.
+
+## Media sources
+
+Anime (and later movie/TV) sources are a separate track with their own contract, **mediaApi 1**;
+the manga host above is not touched.
+
+```
+src/<lang>/<site>/index.ts ──► esbuild (globalName __mediaExtension) ──► dist/<pkg>.js ──► media.json
+        └─ @sdk/media (sdk/media) ─ pure parts of sdk/src (html, url, crypto, http's Response)
+apps: one context per source: __mediaHost bridge ─► media-prelude.js ─► script ─► __mediaRuntime
+```
+
+| Piece | Where | What it is |
+|---|---|---|
+| Bridge | [MEDIA-HOST.md](MEDIA-HOST.md) | `__mediaHost`: `http`, `setTimer`/`clearTimer`, `aes`, `log`, optional `parseHtml`. Implemented by both apps and `scripts/lib/media-runner.mjs` |
+| Prelude | `sdk/media/media-prelude.js` | Our own, from the Zangetsu provider contract: `fetch` (timeouts, no local network, Cloudflare checks become errors), timers, Base64, SHA-256, AES via the bridge, `unpackJs`, `htmlText`, `absUrl`. Registers an SDK bundle (`__mediaExtension`) or Zangetsu global functions, and exposes `__mediaRuntime.describe()/invoke()`. Bundled in the apps, pinned by `media-prelude.sha256` |
+| SDK | `sdk/media/` | `MediaSource`, models, `defineMediaExtension`, `MediaClient`, `hls.ts` |
+| Ports | `src/<lang>/<site>/` with `"kind": "media"` | HiAnime, AniKoto, AnimeCube (from Spyou/zangetsu-providers, MIT) |
+| Index | `dist/media.json` | Array entries `{name, pkg, kind, mediaApi, type, versionCode, versionName, lang, nsfw, file, sha256, icon, id, baseUrl, hasSettings}`; sources marked `broken` are left out |
+| Tests | `tests.json` `media` cases, `npm run test:compat` | The Node harness runs bundles and the raw Zangetsu files (`test/compat/zangetsu/`) through the real prelude against the same fixtures |
+
+`npm run build`, `test`, `validate` and `live` handle both kinds; the guide is
+[ADDING-A-MEDIA-SOURCE.md](ADDING-A-MEDIA-SOURCE.md).
 
 ## Themes
 
