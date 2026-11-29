@@ -50,8 +50,10 @@ function isCloudflareChallenge(status, headers, body) {
  *
  * @param {object} [options]
  * @param {(index: number) => {permits:number, periodMs:number, intervalMs:number}[]} [options.rateLimits]
+ * @param {boolean} [options.passChallenges]  return challenge pages instead of throwing (the media
+ *   prelude detects them itself, as in the apps)
  */
-export function liveTransport({ rateLimits = () => [] } = {}) {
+export function liveTransport({ rateLimits = () => [], passChallenges = false } = {}) {
   const jar = new Map(); // host → Map(name → value)
   const lastRequest = new Map(); // "source:rule" → time
   return async (payload) => {
@@ -71,7 +73,13 @@ export function liveTransport({ rateLimits = () => [] } = {}) {
     const headers = { "User-Agent": SAFARI_UA, "Accept-Language": "en-US,en;q=0.9", ...(FETCH_HEADERS[payload.fetch] ?? {}), ...payload.headers };
     if (cookies.size > 0) headers.Cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     const body = payload.bodyBase64 ? Buffer.from(payload.bodyBase64, "base64") : (payload.body ?? undefined);
-    const response = await fetch(payload.url, { method: payload.method, headers, body, redirect: "follow" });
+    const response = await fetch(payload.url, {
+      method: payload.method,
+      headers,
+      body,
+      redirect: payload.followRedirects === false ? "manual" : "follow",
+      signal: payload.timeoutMs ? AbortSignal.timeout(payload.timeoutMs) : undefined,
+    });
     const bytes = Buffer.from(await response.arrayBuffer());
     const stored = jar.get(url.host) ?? new Map();
     for (const cookie of response.headers.getSetCookie?.() ?? []) {
@@ -80,7 +88,14 @@ export function liveTransport({ rateLimits = () => [] } = {}) {
       if (index > 0) stored.set(pair.slice(0, index).trim(), pair.slice(index + 1).trim());
     }
     jar.set(url.host, stored);
-    if (isCloudflareChallenge(response.status, response.headers, bytes)) throw new CloudflareError(payload.url);
-    return { status: response.status, url: response.url || payload.url, headers: Object.fromEntries(response.headers), body: bytes };
+    if (!passChallenges && isCloudflareChallenge(response.status, response.headers, bytes)) throw new CloudflareError(payload.url);
+    return {
+      status: response.status,
+      statusText: response.statusText,
+      url: response.url || payload.url,
+      headers: Object.fromEntries(response.headers),
+      setCookie: response.headers.getSetCookie?.() ?? [],
+      body: bytes,
+    };
   };
 }

@@ -14,8 +14,9 @@
     "noEmit": true,
     "paths": {
       "@sdk": ["./sdk/src/index.ts"],
+      "@sdk/media": ["./sdk/media/index.ts"],
       "@sdk/themes/*": ["./sdk/themes/*/index.ts"]
     }
   },
-  "include": ["sdk/src", "sdk/themes", "src"]
+  "include": ["sdk/src", "sdk/media", "sdk/themes", "src"]
 }
