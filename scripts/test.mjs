@@ -8,12 +8,15 @@
 //   options: --case <text>  only cases whose name contains <text>
 //            --verbose      print every request and selector of failing cases
 //            --no-build     use the bundles already in dist/
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { build } from "./lib/build.mjs";
 import { checkExpectations, TEST_CALLS } from "./lib/expect.mjs";
-import { findExtensions, readTests, resolveExtension } from "./lib/extensions.mjs";
+import { distDir, findExtensions, readJSON, readMeta, readTests, resolveExtension } from "./lib/extensions.mjs";
 import { createHost } from "./lib/host/fake-host.mjs";
 import { fixtureTransport } from "./lib/host/transports.mjs";
+import { reportMediaEvents, runMediaCase } from "./lib/media-runner.mjs";
 import { LoadedExtension, performCall } from "./lib/runner.mjs";
 
 const { values: options, positionals } = parseArgs({
@@ -37,7 +40,41 @@ if (!options["no-build"]) await build(extensions.map((extension) => extension.pk
 
 const totals = { passed: 0, failed: 0, extensionsWithoutCases: [] };
 
+/** A media source's `media` cases (tests.json), run through the prelude like the apps run them. */
+async function runMediaCases(extension) {
+  let spec;
+  try {
+    spec = readJSON(path.join(extension.dir, "tests.json"));
+  } catch {
+    spec = {};
+  }
+  const all = spec.media ?? [];
+  if (all.length === 0) totals.extensionsWithoutCases.push(extension.pkg);
+  const code = readFileSync(path.join(distDir, `${extension.pkg}.js`), "utf8");
+  for (const testCase of all.filter((candidate) => !options.case || candidate.name.includes(options.case))) {
+    const started = Date.now();
+    const { failures, events } = await runMediaCase({ code, filename: `${extension.pkg}.js`, sourceId: extension.name, directory: extension.dir, routes: spec.routes ?? [], testCase });
+    report(extension.pkg, testCase.name, failures, Date.now() - started, failures.length ? reportMediaEvents(events, options.verbose) : []);
+  }
+}
+
+function report(pkg, name, failures, ms, extra) {
+  if (failures.length === 0) {
+    totals.passed++;
+    console.log(`ok    ${pkg}: ${name} (${ms} ms)`);
+    return;
+  }
+  totals.failed++;
+  console.log(`FAIL  ${pkg}: ${name}`);
+  for (const failure of failures) console.log(`        ${failure.replace(/\n/g, "\n        ")}`);
+  for (const line of extra) console.log(`        ${line}`);
+}
+
 for (const extension of extensions) {
+  if (readMeta(extension).kind === "media") {
+    await runMediaCases(extension);
+    continue;
+  }
   const spec = readTests(extension);
   const cases = spec.cases.filter((testCase) => !options.case || testCase.name.includes(options.case));
   if (spec.cases.length === 0) totals.extensionsWithoutCases.push(extension.pkg);

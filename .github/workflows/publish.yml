@@ -1,6 +1,7 @@
 # Checks every push and pull request (forks included); on main, publishes dist/ to the `repo`
 # branch, which the apps read from:
-#   https://raw.githubusercontent.com/Makogai/tachiyomi-ios-extensions/repo/index.json
+#   https://raw.githubusercontent.com/Makogai/tachiyomi-ios-extensions/repo/index.json   (manga)
+#   https://raw.githubusercontent.com/Makogai/tachiyomi-ios-extensions/repo/media.json   (media)
 #
 # `npm run validate` compares the build with the published index, so a changed extension whose
 # versionCode was not bumped fails here instead of silently not reaching the apps.
@@ -42,6 +43,12 @@ jobs:
       # Typecheck, SDK and extension unit tests, every extension's tests.json against its
       # fixtures (Node harness), then validation: extension.json schema, headers, layout, unique
       # IDs, versionCode bumps. Builds dist/.
+      #
+      # Media sources are covered by the same command: the prelude's unit tests, each media
+      # source's `media` cases through media-prelude.js, the Zangetsu compatibility suite
+      # (npm run test:compat), the media validation rules (attribution, no solver flags, the
+      # pinned prelude hash) and the versionCode check against the published media.json.
+      # dist/ then holds index.json (manga), media.json (media) and media-prelude.js.
       - run: npm run check
 
       - uses: actions/upload-artifact@v4

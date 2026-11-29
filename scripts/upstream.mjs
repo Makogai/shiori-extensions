@@ -38,6 +38,10 @@ async function newerCommits(base, paths) {
 const behind = [];
 for (const extension of extensions) {
   const meta = readMeta(extension);
+  if (meta.kind === "media") {
+    console.log(`${extension.pkg.padEnd(22)} media port of ${meta.upstream?.repo ?? "nothing"} ${meta.upstream?.path ?? ""} v${meta.upstream?.version ?? "?"}: compare by hand (this checks keiyoushi only)`);
+    continue;
+  }
   if (!meta.upstream?.path) {
     console.log(`${extension.pkg.padEnd(22)} no upstream recorded`);
     continue;

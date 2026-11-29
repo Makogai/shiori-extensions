@@ -4,9 +4,18 @@
 //   npm run live -- <ext> [<ext> …]     (or --all; every source of a multi-source extension with --sources)
 //   options: --sources   test every source, not only the first
 //            --no-build  use the bundles already in dist/
+//
+// Media sources ("kind": "media") run search → detail → episode → video sources instead:
+//   npm run live -- en.hianime [--query "frieren"] [--episode 1] [--probe] [--save]
+//   --query    what to search (default: tests.json "mediaLive.query")
+//   --probe    also check the streams: codecs, segment format, whether segments need the Referer
+//   --save     keep the run's responses as fixtures and add their routes to tests.json
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { build } from "./lib/build.mjs";
-import { findExtensions, resolveExtension } from "./lib/extensions.mjs";
+import { distDir, findExtensions, readJSON, readMeta, resolveExtension } from "./lib/extensions.mjs";
+import { liveMedia } from "./lib/media-live.mjs";
 import { createHost } from "./lib/host/fake-host.mjs";
 import { CloudflareError, liveTransport } from "./lib/host/transports.mjs";
 import { LoadedExtension, performCall } from "./lib/runner.mjs";
@@ -17,6 +26,10 @@ const { values: options, positionals } = parseArgs({
     all: { type: "boolean", default: false },
     sources: { type: "boolean", default: false },
     "no-build": { type: "boolean", default: false },
+    query: { type: "string" },
+    episode: { type: "string", default: "1" },
+    probe: { type: "boolean", default: false },
+    save: { type: "boolean", default: false },
   },
 });
 
@@ -44,6 +57,33 @@ async function step(report, label, run, describe) {
 }
 
 for (const extension of extensions) {
+  if (readMeta(extension).kind === "media") {
+    let query = options.query;
+    try {
+      query ??= readJSON(path.join(extension.dir, "tests.json")).mediaLive?.query;
+    } catch {
+      // No tests.json yet.
+    }
+    if (!query) {
+      console.log(`\n${extension.pkg}: no query (pass --query or set "mediaLive": {"query": …} in tests.json)`);
+      summary.push({ name: extension.pkg, status: "failed" });
+      continue;
+    }
+    const result = await liveMedia({
+      code: readFileSync(path.join(distDir, `${extension.pkg}.js`), "utf8"),
+      filename: `${extension.pkg}.js`,
+      sourceId: extension.name,
+      query,
+      episode: Number(options.episode) || 1,
+      probe: options.probe,
+      save: options.save ? extension : null,
+    });
+    console.log(`\n${extension.pkg} ${result.info.name} (${result.info.lang}) ${result.info.baseUrl}`);
+    for (const line of result.report) console.log(line);
+    console.log(`  ${result.requests} request(s)`);
+    summary.push({ name: extension.pkg, status: result.status });
+    continue;
+  }
   let requests = 0;
   const host = createHost({
     transport: liveTransport({ rateLimits: (index) => loaded.sources[index]?.client?.rateLimits ?? [] }),

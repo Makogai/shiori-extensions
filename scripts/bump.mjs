@@ -2,7 +2,8 @@
 //
 //   npm run bump -- <ext> [<ext> …]    those extensions
 //   npm run bump -- --changed          every extension whose built script differs from the
-//                                      published one at the same versionCode (what validate flags)
+//                                      published one at the same versionCode (what validate flags),
+//                                      media sources (media.json) included
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -16,9 +17,21 @@ const publishedVersion = new Map();
 if (options.changed) {
   const repo = process.env.GITHUB_REPOSITORY ?? /github\.com[:/]([^/]+\/[^/.]+)/.exec(readFileSync(path.join(root, ".git/config"), "utf8"))?.[1];
   const source = options.published ?? `https://raw.githubusercontent.com/${repo}/repo/index.json`;
-  const published = /^https?:/.test(source) ? await (await fetch(source)).json() : JSON.parse(readFileSync(source, "utf8"));
+  const load = async (file) => {
+    if (/^https?:/.test(file)) {
+      const response = await fetch(file);
+      return response.ok ? response.json() : [];
+    }
+    try {
+      return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return [];
+    }
+  };
+  // Media sources are published in media.json, next to index.json.
+  const published = [...(await load(source)), ...(await load(source.replace(/index\.json$/, "media.json")))];
   const index = await build([], { quiet: true });
-  const changed = index.filter((entry) => {
+  const changed = [...index, ...index.media].filter((entry) => {
     const old = published.find((candidate) => candidate.pkg === entry.pkg);
     if (old) publishedVersion.set(entry.pkg, old.versionCode);
     return old && old.sha256 !== entry.sha256 && old.versionCode >= entry.versionCode;

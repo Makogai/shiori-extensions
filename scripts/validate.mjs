@@ -8,12 +8,14 @@
 //            --offline                     skip the published-index comparison
 //            --no-build                    use dist/ as it is
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { build } from "./lib/build.mjs";
+import { build, isMedia } from "./lib/build.mjs";
 import { OPERATORS, TEST_CALLS } from "./lib/expect.mjs";
 import { distDir, findExtensions, readJSON, root, themeOf, themesDir } from "./lib/extensions.mjs";
+import { MEDIA_API, MEDIA_CALLS, MEDIA_EXPECTATIONS, PRELUDE_FILE, PRELUDE_HASH_FILE } from "./lib/media-runner.mjs";
 import { TODO_MARKER } from "./lib/template.mjs";
 
 const { values: options } = parseArgs({
@@ -50,6 +52,7 @@ function checkExtensionJson(extension) {
     error(where, `not valid JSON (${cause.message})`);
     return null;
   }
+  if (isMedia(meta)) return checkMediaJson(extension, meta, where);
   if (typeof meta.name !== "string" || meta.name.trim() === "") error(where, `"name" must be a non-empty string`);
   if (typeof meta.lang !== "string" || !LANG.test(meta.lang)) error(where, `"lang" must be "all" or a language tag such as "en" or "pt-BR"`);
   else if (meta.lang !== "all" && meta.lang.split("-")[0].toLowerCase() !== extension.lang) error(where, `"lang" ${meta.lang} does not belong in src/${extension.lang}/`);
@@ -226,6 +229,174 @@ function checkTests(extension) {
   }
 }
 
+// Media sources ("kind": "media"; docs/ADDING-A-MEDIA-SOURCE.md)
+
+const MEDIA_KEYS = new Set(["name", "lang", "versionCode", "nsfw", "kind", "type", "mediaApi", "upstream", "broken"]);
+const MEDIA_TYPES = new Set(["anime", "movie", "tv"]);
+const MEDIA_TESTS_KEYS = new Set(["routes", "media", "mediaLive"]);
+const MEDIA_CASE_KEYS = new Set(["name", "call", "args", "expect", "settings"]);
+const MEDIA_UPSTREAM_KEYS = ["repo", "path", "version", "commit", "license", "author"];
+/** The house rule: no Cloudflare or captcha solving, so nothing may ask the host for one. */
+const SOLVER_PATTERN = /\b(browser|cf)\s*:\s*true\b|cf_clearance|turnstile[-_]?token|2captcha|anti-?captcha|capsolver/i;
+
+function checkMediaJson(extension, meta, where) {
+  if (typeof meta.name !== "string" || meta.name.trim() === "") error(where, `"name" must be a non-empty string`);
+  if (typeof meta.lang !== "string" || !LANG.test(meta.lang)) error(where, `"lang" must be "all" or a language tag such as "en" or "pt-BR"`);
+  else if (meta.lang !== "all" && meta.lang.split("-")[0].toLowerCase() !== extension.lang) error(where, `"lang" ${meta.lang} does not belong in src/${extension.lang}/`);
+  if (!Number.isInteger(meta.versionCode) || meta.versionCode < 1) error(where, `"versionCode" must be an integer >= 1`);
+  if (typeof meta.nsfw !== "boolean") error(where, `"nsfw" must be true or false`);
+  if (!Array.isArray(meta.type) || meta.type.length === 0 || meta.type.some((type) => !MEDIA_TYPES.has(type))) error(where, `"type" must be a non-empty array of ${[...MEDIA_TYPES].join(", ")}`);
+  if (meta.mediaApi !== MEDIA_API) error(where, `"mediaApi" must be ${MEDIA_API} (the prelude's level)`);
+  if (meta.browser === true || meta.cf === true) error(where, `"browser"/"cf" ask for a Cloudflare solver, which the apps never run (no bypassing: a challenge must surface as an error)`);
+  if (meta.broken !== undefined && (typeof meta.broken !== "string" || !meta.broken.trim())) error(where, `"broken" must say why the source is not published`);
+  if (meta.broken) warn(extension.pkg, `marked broken, so it is left out of media.json: ${meta.broken}`);
+  if (meta.upstream !== undefined) {
+    for (const key of MEDIA_UPSTREAM_KEYS) if (typeof meta.upstream?.[key] !== "string" || !meta.upstream[key]) error(where, `"upstream.${key}" is required for a port (${MEDIA_UPSTREAM_KEYS.join(", ")})`);
+  }
+  for (const key of Object.keys(meta)) if (!MEDIA_KEYS.has(key) && key !== "browser" && key !== "cf") warn(where, `unknown key "${key}"`);
+  if (!/^[a-z0-9]+$/.test(extension.name)) error(extension.pkg, "the folder name must be lowercase letters and digits");
+  return meta;
+}
+
+/** Every .ts file of a media source, subfolders included (not fixtures), relative to its folder. */
+function mediaSourceFiles(dir, prefix = "") {
+  const out = [];
+  for (const name of readdirSync(path.join(dir, prefix))) {
+    const relative = prefix ? `${prefix}/${name}` : name;
+    if (statSync(path.join(dir, relative)).isDirectory()) {
+      if (name !== "fixtures") out.push(...mediaSourceFiles(dir, relative));
+    } else if (name.endsWith(".ts")) out.push(relative);
+  }
+  return out;
+}
+
+function checkMediaSources(extension, meta) {
+  const files = mediaSourceFiles(extension.dir);
+  const texts = new Map(files.map((file) => [file, readFileSync(path.join(extension.dir, file), "utf8")]));
+  const up = meta?.upstream;
+  for (const [file, text] of texts) {
+    const where = `${extension.pkg}/${file}`;
+    const first = text.split("\n", 1)[0];
+    if (!first.startsWith("// ")) error(where, `must start with a one-line "// " header saying what the file is${up ? " and crediting upstream" : ""}`);
+    else if (up && !(first.includes(`${up.path} v${up.version}`) && first.includes(`${up.license}, (c) ${up.author}`))) {
+      error(where, `the first line must credit upstream, ending like "Port of ${up.repo} ${up.path} v${up.version} (${up.license}, (c) ${up.author})."`);
+    }
+    if (SOLVER_PATTERN.test(text)) error(where, "asks for a Cloudflare/captcha solver or clearance; the house rule is no bypassing (a challenge must surface as an error)");
+    const lines = text.split("\n").flatMap((line, index) => (line.includes(TODO_MARKER) ? [index + 1] : []));
+    if (lines.length) error(where, `${TODO_MARKER} placeholders are left on line ${lines.join(", ")}`);
+  }
+  if (!texts.has("index.ts")) return;
+  if (!/defineMediaExtension\(/.test(texts.get("index.ts"))) error(`${extension.pkg}/index.ts`, "must `export default defineMediaExtension(new …())`");
+  if (/from\s+["']@sdk["']/.test([...texts.values()].join("\n"))) error(extension.pkg, `media sources import from "@sdk/media", not "@sdk" (the manga host's http is not available to them)`);
+  const reached = new Set();
+  const visit = (file) => {
+    if (reached.has(file) || !texts.has(file)) return;
+    reached.add(file);
+    const dir = path.posix.dirname(file);
+    for (const match of texts.get(file).matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[\w./-]+?)(?:\.ts|\.js)?["']/g)) visit(path.posix.normalize(path.posix.join(dir, `${match[1]}.ts`)));
+  };
+  visit("index.ts");
+  for (const file of files) if (!reached.has(file)) warn(`${extension.pkg}/${file}`, "not imported from index.ts (directly or through another file), so it is not in the bundle");
+  if (lineCount(texts.get("index.ts")) > INDEX_MAX_LINES) warn(`${extension.pkg}/index.ts`, `over ${INDEX_MAX_LINES} lines; move parsing to parse.ts and hosts to extractors/`);
+}
+
+function checkMediaTests(extension) {
+  const file = path.join(extension.dir, "tests.json");
+  if (!existsSync(file)) return;
+  const where = `${extension.pkg}/tests.json`;
+  let spec;
+  try {
+    spec = readJSON(file);
+  } catch (cause) {
+    error(where, `not valid JSON (${cause.message})`);
+    return;
+  }
+  for (const key of Object.keys(spec)) {
+    if (key === "cases" || key === "live") error(where, `"${key}" is for manga sources (the apps' manga conformance tests would run it); media cases go under "media"`);
+    else if (!MEDIA_TESTS_KEYS.has(key)) error(where, `unknown key "${key}": only ${[...MEDIA_TESTS_KEYS].join(", ")} are read`);
+  }
+  for (const route of spec.routes ?? []) {
+    if (typeof route.url !== "string" || !/^https?:\/\//.test(route.url)) error(where, `route URL ${JSON.stringify(route.url)} is not absolute`);
+    if (route.match !== undefined && route.match !== "prefix") error(where, `route match must be "prefix" or absent, not ${JSON.stringify(route.match)}`);
+    if (typeof route.file !== "string" || !existsSync(path.join(extension.dir, route.file))) error(where, `route file ${route.file} does not exist`);
+    if (/\.(ts|m4s|aac|mp4|mkv)(\?|$)/i.test(String(route.url).split("#")[0])) error(where, `route ${route.url} is a media segment; sources never fetch segments, so fixtures never hold them`);
+  }
+  const names = new Set();
+  if ((spec.media ?? []).length === 0) warn(where, `no "media" cases`);
+  for (const testCase of spec.media ?? []) {
+    const label = `${where} media "${testCase.name}"`;
+    if (!testCase.name) error(where, "a media case has no name");
+    if (names.has(testCase.name)) error(label, "duplicate name");
+    names.add(testCase.name);
+    if (!MEDIA_CALLS.includes(testCase.call)) error(label, `unknown call ${testCase.call} (known: ${MEDIA_CALLS.join(", ")})`);
+    if (testCase.args !== undefined && !Array.isArray(testCase.args)) error(label, `"args" must be an array`);
+    for (const key of Object.keys(testCase)) if (!MEDIA_CASE_KEYS.has(key)) error(label, `unknown key "${key}" (a media case has ${[...MEDIA_CASE_KEYS].join(", ")})`);
+    if (!testCase.expect || typeof testCase.expect !== "object" || Object.keys(testCase.expect).length === 0) {
+      error(label, `no "expect", so the case checks nothing`);
+      continue;
+    }
+    for (const key of Object.keys(testCase.expect)) if (!MEDIA_EXPECTATIONS.includes(key)) error(label, `unknown expectation "${key}" (known: ${MEDIA_EXPECTATIONS.join(", ")})`);
+    if (testCase.expect.paths) checkExpect(label, testCase.expect.paths);
+  }
+  if (spec.mediaLive !== undefined && typeof spec.mediaLive?.query !== "string") error(where, `"mediaLive" must be {"query": "…"}`);
+  const fixturesDir = path.join(extension.dir, "fixtures");
+  if (existsSync(fixturesDir)) {
+    const used = new Set((spec.routes ?? []).map((route) => path.normalize(route.file)));
+    for (const name of readdirSync(fixturesDir)) {
+      if (!name.startsWith(".") && !used.has(path.normalize(`fixtures/${name}`))) warn(`${extension.pkg}/fixtures/${name}`, "not used by any route");
+    }
+  }
+}
+
+/** The prelude is bundled in the apps and checked by hash: a change must be deliberate. */
+function checkPrelude() {
+  const hash = createHash("sha256").update(readFileSync(PRELUDE_FILE)).digest("hex");
+  const pinned = existsSync(PRELUDE_HASH_FILE) ? readFileSync(PRELUDE_HASH_FILE, "utf8").trim().split(/\s+/)[0] : null;
+  if (pinned !== hash) {
+    error("sdk/media/media-prelude.js", `SHA-256 ${hash} does not match sdk/media/media-prelude.sha256 (${pinned ?? "missing"}). The apps bundle the prelude: update the pin, MEDIA-HOST.md and both apps together`);
+  }
+}
+
+/** Vendored Zangetsu files must be the version their port says it follows; NOTICE carries their licence. */
+function checkCompat(extensions) {
+  const dir = path.join(root, "test/compat/zangetsu");
+  if (!existsSync(dir)) return;
+  const manifest = readJSON(path.join(dir, "compat.json"));
+  const notice = readFileSync(path.join(root, "NOTICE"), "utf8");
+  for (const [file, entry] of Object.entries(manifest)) {
+    const where = `test/compat/zangetsu/${file}`;
+    if (!existsSync(path.join(dir, file))) {
+      error(where, "listed in compat.json but missing");
+      continue;
+    }
+    const version = /version:\s*'([^']+)'/.exec(readFileSync(path.join(dir, file), "utf8"))?.[1];
+    if (version !== entry.version) error(where, `is version ${version}, compat.json says ${entry.version}`);
+    const port = extensions.find((extension) => extension.pkg === entry.pkg);
+    if (!port) {
+      error(where, `compat.json names ${entry.pkg}, which does not exist`);
+      continue;
+    }
+    const meta = readJSON(path.join(port.dir, "extension.json"));
+    if (meta.upstream?.version !== entry.version) error(entry.pkg, `ports ${meta.upstream?.path} v${meta.upstream?.version}, but the compat suite runs v${entry.version}; update them together`);
+  }
+  for (const extension of extensions) {
+    const meta = readJSON(path.join(extension.dir, "extension.json"));
+    if (isMedia(meta) && meta.upstream?.license === "MIT" && !notice.includes(`(c) ${meta.upstream.author}`) && !notice.includes(`Copyright (c) ${meta.upstream.author}`)) {
+      error("NOTICE", `must carry the MIT licence text for ${meta.upstream.repo} (Copyright (c) ${meta.upstream.author})`);
+    }
+  }
+}
+
+function checkMediaAgainstPublished(media, published) {
+  for (const entry of media) {
+    const old = published.find((candidate) => candidate.pkg === entry.pkg);
+    if (!old) continue;
+    if (entry.versionCode < old.versionCode) error(entry.pkg, `versionCode ${entry.versionCode} is lower than the published ${old.versionCode}`);
+    else if (entry.sha256 !== old.sha256 && entry.versionCode === old.versionCode) error(entry.pkg, `the built script differs from the published one but versionCode is still ${old.versionCode}; bump it to ${old.versionCode + 1} (SDK changes count too)`);
+    if (old.id !== entry.id) error(entry.pkg, `media id changed from ${old.id} to ${entry.id}; that orphans every library entry`);
+  }
+}
+
 // Personal data in the public repo
 
 const PRIVATE_PATTERNS = [
@@ -282,14 +453,16 @@ function repository() {
   }
 }
 
-async function loadPublished() {
+async function loadPublished(file = "index.json") {
   if (options.published) {
-    if (/^https?:/.test(options.published)) return (await fetch(options.published)).json();
-    return readJSON(path.resolve(options.published));
+    const target = file === "index.json" ? options.published : options.published.replace(/index\.json$/, file);
+    if (target === options.published && file !== "index.json") return [];
+    if (/^https?:/.test(target)) return (await fetch(target)).json();
+    return existsSync(path.resolve(target)) ? readJSON(path.resolve(target)) : [];
   }
   const repo = repository();
   if (!repo) throw new Error("no GitHub remote; pass --published");
-  const response = await fetch(`https://raw.githubusercontent.com/${repo}/repo/index.json`);
+  const response = await fetch(`https://raw.githubusercontent.com/${repo}/repo/${file}`);
   if (response.status === 404) return [];
   if (!response.ok) throw new Error(`HTTP ${response.status} for the published index`);
   return response.json();
@@ -318,11 +491,18 @@ const extensions = findExtensions();
 for (const extension of extensions) {
   const meta = checkExtensionJson(extension);
   checkFiles(extension);
-  checkSources(extension, meta);
-  checkTests(extension);
+  if (isMedia(meta)) {
+    checkMediaSources(extension, meta);
+    checkMediaTests(extension);
+  } else {
+    checkSources(extension, meta);
+    checkTests(extension);
+  }
   scanForPrivateData(extension);
 }
 checkThemes();
+checkPrelude();
+checkCompat(extensions);
 
 const sourcesMd = readFileSync(path.join(root, "SOURCES.md"), "utf8");
 for (const extension of extensions) {
@@ -332,7 +512,7 @@ for (const extension of extensions) {
 let index = null;
 if (errors.length === 0) {
   try {
-    index = options["no-build"] ? readJSON(path.join(distDir, "index.json")) : await build([], { quiet: true });
+    index = options["no-build"] ? Object.assign(readJSON(path.join(distDir, "index.json")), { media: readJSON(path.join(distDir, "media.json")) }) : await build([], { quiet: true });
   } catch (cause) {
     error("build", cause.message);
   }
@@ -347,9 +527,15 @@ if (index) {
       ids.set(source.id, `${entry.pkg} ${source.name} (${source.lang})`);
     }
   }
+  const mediaIds = new Map();
+  for (const entry of index.media ?? []) {
+    if (mediaIds.has(entry.id)) error(entry.pkg, `media id ${entry.id} is also used by ${mediaIds.get(entry.id)}`);
+    mediaIds.set(entry.id, entry.pkg);
+  }
   if (!options.offline) {
     try {
       checkAgainstPublished(index, await loadPublished());
+      checkMediaAgainstPublished(index.media ?? [], await loadPublished("media.json"));
     } catch (cause) {
       warn("published index", `not compared (${cause.message}); use --published <file|url> or --offline`);
     }

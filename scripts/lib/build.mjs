@@ -1,5 +1,7 @@
 // Bundles extensions with esbuild into dist/<pkg>.js, copies icons to dist/icon/<pkg>.png and
 // builds the index entries the apps read (fields must stay as they are: see docs/ARCHITECTURE.md).
+// Manga extensions go to dist/index.json; media sources ("kind": "media") to dist/media.json,
+// which manga-only app versions never read.
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -7,6 +9,9 @@ import vm from "node:vm";
 import * as esbuild from "esbuild";
 import { distDir, findExtensions, readMeta, root } from "./extensions.mjs";
 import { generateId } from "../source-id.mjs";
+import { LoadedMedia, MEDIA_API, PRELUDE_FILE } from "./media-runner.mjs";
+
+export const isMedia = (meta) => meta?.kind === "media";
 
 /** Loads a built bundle with a stub host and returns what each source says about itself. */
 export function describeSources(code, pkg) {
@@ -39,9 +44,65 @@ async function copyIcon(extension) {
   return relative;
 }
 
-/** Bundles one extension and returns its index entry. */
+/** What a media bundle says about itself, loaded through the real prelude with a stub bridge. */
+export function describeMedia(code, pkg, sourceId) {
+  const stub = {
+    apiLevel: MEDIA_API,
+    http: (_request, callback) => callback("no network at build time", null),
+    setTimer: () => 0,
+    clearTimer: () => {},
+    aes: () => JSON.stringify({ error: "no AES at build time" }),
+    log: () => {},
+  };
+  return new LoadedMedia(code, { host: stub, sourceId, filename: `${pkg}.js` }).description;
+}
+
+/** Bundles one media source and returns its media.json entry. */
+async function buildMediaExtension(extension, meta) {
+  const outfile = path.join(distDir, `${extension.pkg}.js`);
+  const upstream = meta.upstream ? ` Ported from ${meta.upstream.repo} ${meta.upstream.path} v${meta.upstream.version} (${meta.upstream.license}, (c) ${meta.upstream.author}).` : "";
+  await esbuild.build({
+    entryPoints: [path.join(extension.dir, "index.ts")],
+    outfile,
+    bundle: true,
+    format: "iife",
+    globalName: "__mediaExtension",
+    target: "es2020",
+    platform: "neutral",
+    charset: "utf8",
+    legalComments: "none",
+    absWorkingDir: root,
+    tsconfig: path.join(root, "tsconfig.json"),
+    banner: { js: `// ${meta.name} ${meta.versionCode}, a media source for Shiori (mediaApi ${MEDIA_API}).${upstream}` },
+    logLevel: "warning",
+  });
+  const code = await readFile(outfile);
+  const description = describeMedia(code.toString("utf8"), extension.pkg, extension.name);
+  if (description.format !== "sdk") throw new Error(`${extension.pkg}: the bundle does not export defineMediaExtension(...)`);
+  const icon = await copyIcon(extension);
+  return {
+    name: meta.name,
+    pkg: extension.pkg,
+    kind: "media",
+    mediaApi: MEDIA_API,
+    type: meta.type,
+    versionCode: meta.versionCode,
+    versionName: `${MEDIA_API}.${meta.versionCode}`,
+    lang: meta.lang,
+    nsfw: Boolean(meta.nsfw),
+    file: `${extension.pkg}.js`,
+    sha256: createHash("sha256").update(code).digest("hex"),
+    ...(icon ? { icon } : {}),
+    id: extension.name,
+    baseUrl: description.info.baseUrl,
+    hasSettings: description.settings.length > 0,
+  };
+}
+
+/** Bundles one extension and returns its index (or media.json) entry. */
 export async function buildExtension(extension) {
   const meta = readMeta(extension);
+  if (isMedia(meta)) return buildMediaExtension(extension, meta);
   const outfile = path.join(distDir, `${extension.pkg}.js`);
   await esbuild.build({
     entryPoints: [path.join(extension.dir, "index.ts")],
@@ -93,14 +154,29 @@ export async function build(only = [], { quiet = false } = {}) {
   if (only.length === 0) await rm(distDir, { recursive: true, force: true });
   await mkdir(distDir, { recursive: true });
   const index = [];
+  const media = [];
   for (const extension of extensions) {
     const entry = await buildExtension(extension);
+    if (entry.kind === "media") {
+      const meta = readMeta(extension);
+      // A source marked broken is built and tested, but not offered to the apps.
+      if (meta.broken) {
+        if (!quiet) console.log(`built ${entry.pkg} v${entry.versionName} (media, not published: ${meta.broken})`);
+        continue;
+      }
+      media.push(entry);
+      if (!quiet) console.log(`built ${entry.pkg} v${entry.versionName} (media)`);
+      continue;
+    }
     index.push(entry);
     if (!quiet) console.log(`built ${entry.pkg} v${entry.versionName} (${entry.sources.length} source${entry.sources.length === 1 ? "" : "s"})`);
   }
   if (only.length === 0) {
     await writeFile(path.join(distDir, "index.json"), JSON.stringify(index, null, 2) + "\n");
-    if (!quiet) console.log(`wrote dist/index.json with ${index.length} extension(s)`);
+    await writeFile(path.join(distDir, "media.json"), JSON.stringify(media, null, 2) + "\n");
+    // The prelude the media scripts were built and tested against; the apps bundle the same file.
+    await copyFile(PRELUDE_FILE, path.join(distDir, "media-prelude.js"));
+    if (!quiet) console.log(`wrote dist/index.json with ${index.length} extension(s) and dist/media.json with ${media.length} media source(s)`);
   }
-  return index;
+  return Object.assign(index, { media });
 }

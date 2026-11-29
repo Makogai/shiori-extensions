@@ -49,12 +49,12 @@ export function readMeta(extension) {
   return readJSON(path.join(extension.dir, "extension.json"));
 }
 
-/** tests.json, or an empty spec when there is none. */
+/** tests.json, or an empty spec when there is none. Media sources keep their cases under `media`. */
 export function readTests(extension) {
   const file = path.join(extension.dir, "tests.json");
-  if (!existsSync(file)) return { routes: [], cases: [], live: [] };
+  if (!existsSync(file)) return { routes: [], cases: [], live: [], media: [] };
   const spec = readJSON(file);
-  return { routes: spec.routes ?? [], cases: spec.cases ?? [], live: spec.live ?? [] };
+  return { routes: spec.routes ?? [], cases: spec.cases ?? [], live: spec.live ?? [], media: spec.media ?? [] };
 }
 
 /** The theme an extension builds on, from its `@sdk/themes/<name>` import, or null. */

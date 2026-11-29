@@ -22,7 +22,7 @@
 //   --no-build   use the bundle already in dist/
 import { parseArgs } from "node:util";
 import { build } from "./lib/build.mjs";
-import { readTests, resolveExtension } from "./lib/extensions.mjs";
+import { readMeta, readTests, resolveExtension } from "./lib/extensions.mjs";
 import { addCase, saveFixture, suggestExpectations } from "./lib/fixtures.mjs";
 import { createHost } from "./lib/host/fake-host.mjs";
 import { CloudflareError, fixtureTransport, liveTransport } from "./lib/host/transports.mjs";
@@ -57,6 +57,10 @@ const red = (text) => color(31, text);
 const green = (text) => color(32, text);
 
 const extension = resolveExtension(query);
+if (readMeta(extension).kind === "media") {
+  console.error(`${extension.pkg} is a media source: use npm run live -- ${extension.pkg} [--query …] [--probe] [--save]`);
+  process.exit(2);
+}
 const sourceIndex = Number(options.source);
 if (!options["no-build"]) await build([extension.pkg], { quiet: true });
 

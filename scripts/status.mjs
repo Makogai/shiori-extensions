@@ -29,7 +29,7 @@ const rows = findExtensions().map((extension) => {
     upstream: meta.upstream?.commit ?? "",
     theme: themeOf(extension) ?? "",
     nsfw: meta.nsfw,
-    cases: tests.cases.length,
+    cases: tests.cases.length + tests.media.length,
     live: tests.live.length,
     fixtures: tests.routes.length,
     fixturesUpdated: lastChanged(path.join(extension.dir, "fixtures")) ?? "",
