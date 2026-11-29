@@ -44,3 +44,15 @@ Port the changes, bump `versionCode` (`npm run bump -- <ext>`), and update the c
 | Manga Eclipse | `en.mangaeclipse` | `src/en/mangaeclipse` | `lib-multisrc/madara` (`sdk/themes/madara`) | `d9420cd1` | ported, fixture + live tests |
 | Rackus | `en.rackus` | `src/en/rackus` | `lib-multisrc/mangathemesia` (`sdk/themes/mangathemesia`) | `d9420cd1` | ported (versionId 3, as upstream; upstream's package is `en.pmscans`), fixture + live tests |
 | Madara Scans | `en.madarascans` | `src/en/madarascans` | `lib-multisrc/mangathemesia` (`sdk/themes/mangathemesia`) | `d9420cd1` | ported, fixture + live tests; hides paid chapters by default (setting, `MangaThemesiaPaidChapterHelper`) |
+
+## Media sources
+
+Ports of [Spyou/zangetsu-providers](https://github.com/Spyou/zangetsu-providers) (MIT, (c) Spyou)
+at commit `1e4e39d`, published in `media.json` (mediaApi 1). See
+[docs/ADDING-A-MEDIA-SOURCE.md](docs/ADDING-A-MEDIA-SOURCE.md).
+
+| Source | Package | Upstream file | Version | Status |
+|---|---|---|---|---|
+| HiAnime | `en.hianime` | `providers/hianime.js` | 1.2.2 | ported; fixture, compat and live tests; site moved to hianime.fm (base-URL setting); streams from Zoko/VidPlay as HLS (TS segments, need the Referer), WebVTT subtitles |
+| AniKoto | `en.anikoto` | `providers/anikoto.js` | 1.0.9 | ported; fixture, compat and live tests; site moved to anikototv.bz (base-URL setting); MegaPlay/VidWish `enc` decrypted through the host's native AES; HLS (TS segments, need the Referer), WebVTT subtitles in up to nine languages |
+| AnimeCube | `zh.animecube` | `providers/animecube.js` | 1.0.5 | ported, **broken and not published**: animecube.live was redesigned (November 2026) and its sources API is now obfuscated and token-gated; synthetic fixtures (reconstructed from what v1.0.5 parses) and compat tests only |
